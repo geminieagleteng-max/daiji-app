@@ -3,6 +3,7 @@ package com.lightweight.daiji.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,24 +29,30 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,10 +75,13 @@ import com.lightweight.daiji.ui.components.SeriesSplashOverlay
 import com.lightweight.daiji.ui.components.SeriesStatusBanner
 import com.lightweight.daiji.ui.components.SeriesTabSwitcher
 import com.lightweight.daiji.ui.components.SeriesTag
-import com.lightweight.daiji.ui.theme.SeriesAccent
 import com.lightweight.daiji.ui.theme.SeriesDimens
 import com.lightweight.daiji.ui.theme.SeriesShapes
 import com.lightweight.daiji.ui.theme.SeriesTheme
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val optionLetters = listOf("A", "B", "C", "D")
 
@@ -81,12 +91,33 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
     val colors = SeriesTheme.colors
 
     var showSplash by remember { mutableStateOf(true) }
-    var showThemeDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showExamSetupDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var detailQuestionId by remember { mutableStateOf<String?>(null) }
+    var editingNoteQuestionId by remember { mutableStateOf<String?>(null) }
 
     val detailQuestion = detailQuestionId?.let { id ->
         state.allQuestions.firstOrNull { it.id == id }
+    }
+    val editingNoteQuestion = editingNoteQuestionId?.let { id ->
+        state.allQuestions.firstOrNull { it.id == id }
+    }
+
+    // 若正在進行限時小測驗，直接顯示全螢幕專注作答頁
+    val activeExam = state.activeExam
+    if (activeExam != null) {
+        ExamRunnerScreen(
+            exam = activeExam,
+            onSelectAnswer = viewModel::selectExamAnswer,
+            onToggleFlag = viewModel::toggleExamFlag,
+            onJumpTo = viewModel::jumpToExamQuestion,
+            onTick = viewModel::tickExamTimer,
+            onPersistBackground = viewModel::persistExamProgressOnBackground,
+            onPauseAndExit = viewModel::pauseExamAndClose,
+            onSubmit = viewModel::submitExam
+        )
+        return
     }
 
     Scaffold(
@@ -103,7 +134,24 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
             Spacer(modifier = Modifier.height(6.dp))
             SeriesHeader(
                 trailing = {
+                    val dailyDone = state.todayAnsweredCount >= state.preferences.dailyGoal
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                if (dailyDone) colors.correctSoft else colors.softSurface,
+                                SeriesShapes.Badge
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "今日 ${state.todayAnsweredCount}/${state.preferences.dailyGoal}",
+                            color = if (dailyDone) colors.correct else colors.inkSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     if (state.currentStreak >= 2) {
+                        Spacer(modifier = Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
                                 .background(colors.accentSoft, SeriesShapes.Badge)
@@ -118,12 +166,12 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
                         }
                     }
                     IconButton(
-                        onClick = { showThemeDialog = true },
+                        onClick = { showSettingsSheet = true },
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Palette,
-                            contentDescription = "切換主題色",
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "偏好與設定",
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -154,8 +202,12 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
                     state = state,
                     onSelectSubject = viewModel::selectSubject,
                     onSelectMode = viewModel::selectPracticeMode,
+                    onOpenExamSetup = { showExamSetupDialog = true },
+                    onResumeExam = viewModel::resumeInProgressExam,
+                    onAbandonExam = viewModel::abandonInProgressExam,
                     onSubmitAnswer = viewModel::submitAnswer,
                     onToggleBookmark = viewModel::toggleBookmark,
+                    onOpenNoteEditor = { editingNoteQuestionId = it },
                     onRemoveMistake = viewModel::removeFromMistakeBook,
                     onPrev = viewModel::prevQuestion,
                     onNext = viewModel::nextQuestion
@@ -169,6 +221,7 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
                 )
                 else -> StatsTab(
                     state = state,
+                    onPracticeWeakConcept = viewModel::startConceptPractice,
                     onRequestReset = { showResetDialog = true }
                 )
             }
@@ -180,12 +233,75 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
         QuestionDetailDialog(
             question = q,
             progress = progress,
+            graduationThreshold = state.preferences.mistakeGraduationThreshold,
             onToggleBookmark = { viewModel.toggleBookmark(q.id) },
+            onEditNote = { editingNoteQuestionId = q.id },
             onRemoveMistake = {
                 viewModel.removeFromMistakeBook(q.id)
                 detailQuestionId = null
             },
             onDismiss = { detailQuestionId = null }
+        )
+    }
+
+    editingNoteQuestion?.let { q ->
+        val currentNote = state.progressMap[q.id]?.personalNote.orEmpty()
+        PersonalNoteDialog(
+            question = q,
+            initialNote = currentNote,
+            onSave = { newNote ->
+                viewModel.savePersonalNote(q.id, newNote)
+                editingNoteQuestionId = null
+            },
+            onDismiss = { editingNoteQuestionId = null }
+        )
+    }
+
+    if (showExamSetupDialog) {
+        ExamSetupDialog(
+            allQuestions = state.allQuestions,
+            initialSubject = state.selectedSubject,
+            onStart = { subj, count, secPerQ ->
+                showExamSetupDialog = false
+                viewModel.startNewExam(subj, count, secPerQ)
+            },
+            onDismiss = { showExamSetupDialog = false }
+        )
+    }
+
+    state.examResult?.let { result ->
+        ExamResultScreen(
+            result = result,
+            onOpenQuestionDetail = { detailQuestionId = it.id },
+            onRetake = {
+                viewModel.closeExamResult()
+                showExamSetupDialog = true
+            },
+            onClose = viewModel::closeExamResult
+        )
+    }
+
+    if (showSettingsSheet) {
+        SettingsSheet(
+            accent = state.accent,
+            preferences = state.preferences,
+            decks = state.decks,
+            pendingImportPreview = state.pendingImportPreview,
+            onSelectAccent = viewModel::selectAccent,
+            onUpdatePreferences = viewModel::updatePreferences,
+            onToggleDeckEnabled = viewModel::toggleDeckEnabled,
+            onDeleteCustomDeck = viewModel::deleteCustomDeck,
+            onPreviewImportDeck = viewModel::previewImportDeck,
+            onConfirmImportDeck = viewModel::confirmImportDeck,
+            onDismissImportPreview = viewModel::dismissImportPreview,
+            onBuildBackupJson = viewModel::buildBackupJson,
+            onRestoreBackupJson = viewModel::restoreBackupFromJson,
+            onShowStatus = viewModel::showStatus,
+            onRequestReset = {
+                showSettingsSheet = false
+                showResetDialog = true
+            },
+            onDismiss = { showSettingsSheet = false }
         )
     }
 
@@ -202,53 +318,11 @@ fun DaijiScreen(viewModel: DaijiViewModel) {
             onDismiss = { showResetDialog = false }
         ) {
             Text(
-                text = "這會清空所有答題次數、正確率、連對紀錄、錯題本與星號收藏（題庫本身不會刪除）。",
+                text = "這會清空所有答題次數、正確率、連對紀錄、錯題本、個人筆記與星號收藏（題庫本身不會刪除）。",
                 color = colors.inkSecondary,
                 fontSize = 13.sp,
                 lineHeight = 20.sp
             )
-        }
-    }
-
-    if (showThemeDialog) {
-        SeriesAlertDialog(
-            title = "切換系列印章色",
-            icon = Icons.Outlined.Palette,
-            confirmText = "完成",
-            dismissText = "關閉",
-            onConfirm = { showThemeDialog = false },
-            onDismiss = { showThemeDialog = false }
-        ) {
-            Text(
-                text = "選擇一款無印日式印章色作為《題集 DAIJI》的主題色：",
-                color = colors.inkSecondary,
-                fontSize = 12.sp
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SeriesAccent.entries.forEach { accent ->
-                    val selected = accent == state.accent
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .background(accent.primary, SeriesShapes.Badge)
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) colors.inkPrimary else colors.hairline,
-                                shape = SeriesShapes.Badge
-                            )
-                            .clickable { viewModel.selectAccent(accent) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selected) {
-                            Text("✓", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -265,18 +339,66 @@ private fun PracticeTab(
     state: DaijiUiState,
     onSelectSubject: (HighSchoolSubject?) -> Unit,
     onSelectMode: (PracticeMode) -> Unit,
+    onOpenExamSetup: () -> Unit,
+    onResumeExam: () -> Unit,
+    onAbandonExam: () -> Unit,
     onSubmitAnswer: (Int) -> Unit,
     onToggleBookmark: (String) -> Unit,
+    onOpenNoteEditor: (String) -> Unit,
     onRemoveMistake: (String) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit
 ) {
     val colors = SeriesTheme.colors
+    val fontScale = SeriesTheme.fontScale
     val q = state.currentQuestion
     val progress = state.currentProgress
     val answered = state.selectedOptionIndex != null
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // 未完成小測驗續考橫幅
+        state.inProgressExam?.let { pending ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.accentSoft, SeriesShapes.Card)
+                    .border(SeriesDimens.HairlineWidth, colors.accent, SeriesShapes.Card)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "尚有進行中的小測驗（共 ${pending.totalQuestions} 題）",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val timeHint = if (pending.timeLimitSec > 0) {
+                        "剩餘 ${formatExamTime(pending.remainingSec)}"
+                    } else {
+                        "已用 ${formatExamTime(pending.durationSec)}"
+                    }
+                    Text(text = timeHint, color = colors.inkSecondary, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = onAbandonExam,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("放棄", color = colors.inkMuted, fontSize = 11.sp)
+                    }
+                    TextButton(
+                        onClick = onResumeExam,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("繼續作答", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
         // 科目篩選列
         SeriesFilterChipRow(
             items = HighSchoolSubject.entries,
@@ -286,13 +408,16 @@ private fun PracticeTab(
             allLabel = "全科"
         )
 
-        // 刷題模式 + 題號進度
+        // 刷題模式 + 限時小測驗入口 + 題號進度
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 PracticeMode.entries.forEach { mode ->
                     FilterChip(
                         selected = state.practiceMode == mode,
@@ -304,12 +429,33 @@ private fun PracticeTab(
                         )
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenExamSetup,
+                    label = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Timer,
+                                contentDescription = "限時小測驗",
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text("測驗", fontSize = 11.sp)
+                        }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.softSurface,
+                        labelColor = colors.inkPrimary
+                    )
+                )
             }
             if (state.deckIds.isNotEmpty()) {
                 Text(
-                    text = "${state.currentIndex + 1} / ${state.deckIds.size}",
+                    text = "${state.currentIndex + 1}/${state.deckIds.size}",
                     color = colors.inkMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -330,9 +476,28 @@ private fun PracticeTab(
             return
         }
 
+        var accumulatedDragX by remember(q.id) { mutableFloatStateOf(0f) }
+
         Column(
             modifier = Modifier
                 .weight(1f)
+                .pointerInput(q.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { accumulatedDragX = 0f },
+                        onHorizontalDrag = { _, dragAmount ->
+                            accumulatedDragX += dragAmount
+                        },
+                        onDragEnd = {
+                            if (accumulatedDragX <= -90f) {
+                                onNext()
+                            } else if (accumulatedDragX >= 90f) {
+                                onPrev()
+                            }
+                            accumulatedDragX = 0f
+                        },
+                        onDragCancel = { accumulatedDragX = 0f }
+                    )
+                }
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -352,34 +517,66 @@ private fun PracticeTab(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        SeriesTag(text = q.subject.label)
+                        SeriesTag(text = q.displaySubjectLabel)
                         Text(
                             text = q.unit,
                             color = colors.inkMuted,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (progress?.isInMistakeBook == true) {
+                            Box(
+                                modifier = Modifier
+                                    .background(colors.wrongSoft, SeriesShapes.MicroTag)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "畢業 ${progress.mistakeConsecutiveCorrect}/${state.preferences.mistakeGraduationThreshold}",
+                                    color = colors.wrong,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
-                    IconButton(
-                        onClick = { onToggleBookmark(q.id) },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        val bookmarked = progress?.isBookmarked == true
-                        Icon(
-                            imageVector = if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = "收藏題目",
-                            tint = if (bookmarked) colors.accent else colors.inkMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val hasNote = !progress?.personalNote.isNullOrBlank()
+                        IconButton(
+                            onClick = { onOpenNoteEditor(q.id) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.EditNote,
+                                contentDescription = "個人筆記",
+                                tint = if (hasNote) colors.accent else colors.inkMuted,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                        IconButton(
+                            onClick = { onToggleBookmark(q.id) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            val bookmarked = progress?.isBookmarked == true
+                            Icon(
+                                imageVector = if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                contentDescription = "收藏題目",
+                                tint = if (bookmarked) colors.accent else colors.inkMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
                 Text(
                     text = q.prompt,
                     color = colors.inkPrimary,
-                    fontSize = 15.sp,
-                    lineHeight = 24.sp,
+                    fontSize = (15f * fontScale).sp,
+                    lineHeight = (24f * fontScale).sp,
                     fontWeight = FontWeight.Normal
                 )
             }
@@ -442,8 +639,8 @@ private fun PracticeTab(
                     Text(
                         text = optText,
                         color = colors.inkPrimary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
+                        fontSize = (14f * fontScale).sp,
+                        lineHeight = (20f * fontScale).sp,
                         modifier = Modifier.weight(1f)
                     )
                     if (answered && isCorrectOption) {
@@ -467,6 +664,7 @@ private fun PracticeTab(
             // 作答後展開詳解與考點
             if (answered) {
                 val gotItRight = state.selectedOptionIndex == q.correctIndex
+                val note = progress?.personalNote.orEmpty()
                 SeriesSectionCard(
                     title = if (gotItRight) "答對了 · 詳細解析" else "正確答案：(${optionLetters[q.correctIndex]}) · 已加入錯題本",
                     trailing = if (gotItRight && progress?.isInMistakeBook == true) {
@@ -475,7 +673,7 @@ private fun PracticeTab(
                                 onClick = { onRemoveMistake(q.id) },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                             ) {
-                                Text("移出錯題本", color = colors.correct, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text("直接移出", color = colors.correct, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     } else null
@@ -487,9 +685,34 @@ private fun PracticeTab(
                     Text(
                         text = q.explanation,
                         color = colors.inkPrimary,
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp
+                        fontSize = (13f * fontScale).sp,
+                        lineHeight = (21f * fontScale).sp
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.paperBg, SeriesShapes.Badge)
+                            .border(SeriesDimens.HairlineWidth, colors.hairline, SeriesShapes.Badge)
+                            .clickable { onOpenNoteEditor(q.id) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (note.isNotBlank()) "個人筆記：$note" else "點擊寫下這題的個人筆記…",
+                            color = if (note.isNotBlank()) colors.inkPrimary else colors.inkMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (note.isNotBlank()) "編輯" else "新增",
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
 
@@ -529,6 +752,7 @@ private fun ReviewTab(
 ) {
     val colors = SeriesTheme.colors
     val list = state.filteredReviewQuestions
+    val threshold = state.preferences.mistakeGraduationThreshold
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -589,15 +813,23 @@ private fun ReviewTab(
                     val rec = state.progressMap[q.id]
                     val meta = buildString {
                         append(q.unit)
+                        if (rec != null && rec.isInMistakeBook) {
+                            append(" · 畢業 ${rec.mistakeConsecutiveCorrect}/$threshold")
+                        }
                         if (rec != null && rec.attempts > 0) {
                             append(" · 答對 ${rec.correctCount}/${rec.attempts}")
                         }
                     }
+                    val subtitleText = if (!rec?.personalNote.isNullOrBlank()) {
+                        "筆記：${rec?.personalNote}"
+                    } else {
+                        "考點：${q.concept}"
+                    }
                     SeriesListCard(
                         title = q.prompt,
-                        tag = q.subject.label,
+                        tag = q.displaySubjectLabel,
                         metaText = meta,
-                        subtitle = "考點：${q.concept}",
+                        subtitle = subtitleText,
                         onClick = { onOpenDetail(q) }
                     )
                 }
@@ -610,13 +842,18 @@ private fun ReviewTab(
 private fun QuestionDetailDialog(
     question: QuizQuestion,
     progress: QuestionProgress?,
+    graduationThreshold: Int,
     onToggleBookmark: () -> Unit,
+    onEditNote: () -> Unit,
     onRemoveMistake: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = SeriesTheme.colors
+    val fontScale = SeriesTheme.fontScale
+    val note = progress?.personalNote.orEmpty()
+
     SeriesFullScreenDetailDialog(
-        title = "${question.subject.label} · ${question.unit}",
+        title = "${question.displaySubjectLabel} · ${question.unit}",
         tag = "詳解",
         onDismiss = onDismiss,
         trailingAction = {
@@ -630,12 +867,18 @@ private fun QuestionDetailDialog(
             }
         }
     ) {
-        SeriesSectionCard(title = "題目內容") {
+        SeriesSectionCard(
+            title = if (progress?.isInMistakeBook == true) {
+                "題目內容 · 畢業進度 ${progress.mistakeConsecutiveCorrect}/$graduationThreshold"
+            } else {
+                "題目內容"
+            }
+        ) {
             Text(
                 text = question.prompt,
                 color = colors.inkPrimary,
-                fontSize = 15.sp,
-                lineHeight = 24.sp
+                fontSize = (15f * fontScale).sp,
+                lineHeight = (24f * fontScale).sp
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 question.options.forEachIndexed { idx, opt ->
@@ -658,7 +901,7 @@ private fun QuestionDetailDialog(
                         Text(
                             text = "(${optionLetters[idx]}) $opt",
                             color = if (isCorrect) colors.correct else colors.inkPrimary,
-                            fontSize = 13.sp,
+                            fontSize = (13f * fontScale).sp,
                             fontWeight = if (isCorrect) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
@@ -671,8 +914,32 @@ private fun QuestionDetailDialog(
             Text(
                 text = question.explanation,
                 color = colors.inkPrimary,
-                fontSize = 14.sp,
-                lineHeight = 22.sp
+                fontSize = (14f * fontScale).sp,
+                lineHeight = (22f * fontScale).sp
+            )
+        }
+
+        SeriesSectionCard(
+            title = "個人筆記",
+            trailing = {
+                TextButton(
+                    onClick = onEditNote,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = if (note.isBlank()) "新增筆記" else "編輯",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        ) {
+            Text(
+                text = if (note.isBlank()) "尚未撰寫個人筆記，點擊右上角記錄易錯點或解題口訣。" else note,
+                color = if (note.isBlank()) colors.inkMuted else colors.inkPrimary,
+                fontSize = 13.sp,
+                lineHeight = 20.sp
             )
         }
 
@@ -686,20 +953,180 @@ private fun QuestionDetailDialog(
     }
 }
 
+@Composable
+private fun PersonalNoteDialog(
+    question: QuizQuestion,
+    initialNote: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = SeriesTheme.colors
+    var text by remember(question.id) { mutableStateOf(initialNote) }
+
+    SeriesAlertDialog(
+        title = "個人筆記",
+        icon = Icons.Outlined.EditNote,
+        confirmText = "儲存",
+        dismissText = "取消",
+        onConfirm = { onSave(text) },
+        onDismiss = onDismiss
+    ) {
+        Text(
+            text = "${question.displaySubjectLabel} · ${question.concept}",
+            color = colors.inkMuted,
+            fontSize = 11.sp
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { if (it.length <= 200) text = it },
+            placeholder = {
+                Text("記下容易混淆的關鍵字或解題口訣（最多 200 字）", fontSize = 12.sp, color = colors.inkMuted)
+            },
+            minLines = 3,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = colors.accent,
+                unfocusedBorderColor = colors.hairline,
+                focusedTextColor = colors.inkPrimary,
+                unfocusedTextColor = colors.inkPrimary
+            )
+        )
+        Text(
+            text = "${text.length} / 200",
+            color = colors.inkMuted,
+            fontSize = 11.sp
+        )
+    }
+}
+
 // ==================== Tab 2: 統計 ====================
 
 @Composable
 private fun StatsTab(
     state: DaijiUiState,
+    onPracticeWeakConcept: (HighSchoolSubject, String) -> Unit,
     onRequestReset: () -> Unit
 ) {
     val colors = SeriesTheme.colors
+    val dailyGoal = state.preferences.dailyGoal.coerceAtLeast(1)
+    val todayCount = state.todayAnsweredCount
+    val dailyRatio = (todayCount.toFloat() / dailyGoal).coerceIn(0f, 1f)
+    val dateFmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.US) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        // 1. 今日刷題目標與連續學習天數
+        item {
+            SeriesSectionCard(
+                title = "今日學習節奏",
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .background(colors.accentSoft, SeriesShapes.MicroTag)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "連續 ${state.studyStreakDays} 天",
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "今日進度：$todayCount / $dailyGoal 題",
+                        color = colors.inkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (todayCount >= dailyGoal) "已達標 ✓" else "還差 ${dailyGoal - todayCount} 題",
+                        color = if (todayCount >= dailyGoal) colors.correct else colors.inkMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(colors.softSurface, SeriesShapes.MicroTag)
+                ) {
+                    if (dailyRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(dailyRatio)
+                                .fillMaxHeight()
+                                .background(
+                                    if (todayCount >= dailyGoal) colors.correct else colors.accent,
+                                    SeriesShapes.MicroTag
+                                )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    state.last7DaysLogs.forEach { (label, count) ->
+                        val reached = count >= dailyGoal
+                        val active = count > 0
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(
+                                        when {
+                                            reached -> colors.correctSoft
+                                            active -> colors.accentSoft
+                                            else -> colors.softSurface
+                                        },
+                                        SeriesShapes.Badge
+                                    )
+                                    .border(
+                                        SeriesDimens.HairlineWidth,
+                                        when {
+                                            reached -> colors.correct
+                                            active -> colors.accent
+                                            else -> colors.hairline
+                                        },
+                                        SeriesShapes.Badge
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (count > 0) "$count" else "·",
+                                    color = when {
+                                        reached -> colors.correct
+                                        active -> colors.accent
+                                        else -> colors.inkMuted
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Text(text = label, color = colors.inkMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 總覽數據列
         item {
             Row(
                 modifier = Modifier
@@ -724,6 +1151,48 @@ private fun StatsTab(
             }
         }
 
+        // 3. 弱點考點 Top 5（一鍵開刷）
+        if (state.weakConceptStats.isNotEmpty()) {
+            item {
+                SeriesSectionCard(title = "弱點考點 Top 5") {
+                    state.weakConceptStats.forEach { stat ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.paperBg, SeriesShapes.Badge)
+                                .border(SeriesDimens.HairlineWidth, colors.hairline, SeriesShapes.Badge)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${stat.subject.label} · ${stat.concept}",
+                                    color = colors.inkPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "正確率 ${stat.accuracyPercent}%（作答 ${stat.totalAttempts} 次 · 錯題 ${stat.mistakeCount}）",
+                                    color = if (stat.accuracyPercent < 60) colors.wrong else colors.inkMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            TextButton(
+                                onClick = { onPracticeWeakConcept(stat.subject, stat.concept) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("開刷", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. 高中九科正確率總覽
         item {
             SeriesSectionCard(title = "高中九科正確率總覽") {
                 state.subjectStats.forEach { stat ->
@@ -783,6 +1252,50 @@ private fun StatsTab(
                                         .background(barColor, SeriesShapes.MicroTag)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. 小測驗歷史成績
+        if (state.completedExams.isNotEmpty()) {
+            item {
+                SeriesSectionCard(title = "限時小測驗歷史成績") {
+                    state.completedExams.take(10).forEach { exam ->
+                        val total = exam.totalQuestions.coerceAtLeast(1)
+                        val pct = (exam.scoreCount * 100) / total
+                        val subjectLabel = exam.subjectFilter?.let {
+                            HighSchoolSubject.fromLabelOrName(it)?.label
+                        } ?: "全科"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.paperBg, SeriesShapes.Badge)
+                                .border(SeriesDimens.HairlineWidth, colors.hairline, SeriesShapes.Badge)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "$subjectLabel · ${exam.totalQuestions} 題",
+                                    color = colors.inkPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${dateFmt.format(Date(exam.finishedAt))} · 耗時 ${formatExamTime(exam.durationSec)}",
+                                    color = colors.inkMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = "${exam.scoreCount}/$total ($pct%)",
+                                color = if (pct >= 80) colors.correct else colors.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

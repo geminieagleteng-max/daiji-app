@@ -18,7 +18,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: DaijiViewModel = viewModel()
             val state by vm.uiState.collectAsState()
-            LightweightSeriesTheme(accent = state.accent) {
+            LightweightSeriesTheme(
+                accent = state.accent,
+                themeMode = state.preferences.themeMode,
+                fontSizeScale = state.preferences.fontSizeScale
+            ) {
                 DaijiScreen(viewModel = vm)
             }
         }

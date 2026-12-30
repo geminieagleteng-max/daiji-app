@@ -1,7 +1,9 @@
 package com.lightweight.daiji.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,21 +11,50 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.lightweight.daiji.model.DisplayThemeMode
+import com.lightweight.daiji.model.FontSizeScale
 
 enum class SeriesAccent(
     val primary: Color,
-    val soft: Color
+    val soft: Color,
+    val darkPrimary: Color,
+    val darkSoft: Color
 ) {
     /** 陶土棕（題集預設） */
-    TERRACOTTA(primary = Color(0xFF8B4A2F), soft = Color(0xFFF5EDE9)),
+    TERRACOTTA(
+        primary = Color(0xFF8B4A2F),
+        soft = Color(0xFFF5EDE9),
+        darkPrimary = Color(0xFFD08A6B),
+        darkSoft = Color(0xFF33251E)
+    ),
     /** 無印臙脂紅 */
-    MUJI_CRIMSON(primary = Color(0xFF7F0019), soft = Color(0xFFF5EAEB)),
+    MUJI_CRIMSON(
+        primary = Color(0xFF7F0019),
+        soft = Color(0xFFF5EAEB),
+        darkPrimary = Color(0xFFD96B7A),
+        darkSoft = Color(0xFF331E22)
+    ),
     /** 藍染青 */
-    INDIGO(primary = Color(0xFF1F3A52), soft = Color(0xFFEAF0F5)),
+    INDIGO(
+        primary = Color(0xFF1F3A52),
+        soft = Color(0xFFEAF0F5),
+        darkPrimary = Color(0xFF7CA4C7),
+        darkSoft = Color(0xFF1E2A35)
+    ),
     /** 抹茶綠 */
-    MATCHA(primary = Color(0xFF3B5249), soft = Color(0xFFEDF2EF)),
+    MATCHA(
+        primary = Color(0xFF3B5249),
+        soft = Color(0xFFEDF2EF),
+        darkPrimary = Color(0xFF86B09F),
+        darkSoft = Color(0xFF1E2C26)
+    ),
     /** 墨灰 */
-    SUMI(primary = Color(0xFF3A3A3A), soft = Color(0xFFEFEFEF))
+    SUMI(
+        primary = Color(0xFF3A3A3A),
+        soft = Color(0xFFEFEFEF),
+        darkPrimary = Color(0xFFB8B4AC),
+        darkSoft = Color(0xFF2C2A27)
+    )
 }
 
 @Immutable
@@ -63,34 +94,82 @@ object SeriesDimens {
 }
 
 val LocalSeriesColors = staticCompositionLocalOf { SeriesColorTokens() }
+val LocalFontScale = staticCompositionLocalOf { 1.0f }
 
 object SeriesTheme {
     val colors: SeriesColorTokens
         @Composable get() = LocalSeriesColors.current
+
+    val fontScale: Float
+        @Composable get() = LocalFontScale.current
 }
 
 @Composable
 fun LightweightSeriesTheme(
     accent: SeriesAccent = BrandConfig.ACCENT,
+    themeMode: DisplayThemeMode = DisplayThemeMode.LIGHT,
+    fontSizeScale: FontSizeScale = FontSizeScale.STANDARD,
     content: @Composable () -> Unit
 ) {
-    val tokens = SeriesColorTokens(
-        accent = accent.primary,
-        accentSoft = accent.soft
-    )
-    val materialScheme = lightColorScheme(
-        primary = tokens.accent,
-        onPrimary = Color.White,
-        background = tokens.paperBg,
-        onBackground = tokens.inkPrimary,
-        surface = tokens.cardBg,
-        onSurface = tokens.inkPrimary,
-        surfaceVariant = tokens.softSurface,
-        onSurfaceVariant = tokens.inkSecondary,
-        outline = tokens.hairline
-    )
+    val useDark = when (themeMode) {
+        DisplayThemeMode.SYSTEM -> isSystemInDarkTheme()
+        DisplayThemeMode.LIGHT -> false
+        DisplayThemeMode.DARK -> true
+    }
 
-    CompositionLocalProvider(LocalSeriesColors provides tokens) {
+    val tokens = if (useDark) {
+        SeriesColorTokens(
+            paperBg = Color(0xFF171614),
+            cardBg = Color(0xFF211F1C),
+            softSurface = Color(0xFF2B2824),
+            accent = accent.darkPrimary,
+            accentSoft = accent.darkSoft,
+            correct = Color(0xFF6BB58E),
+            correctSoft = Color(0xFF1D2E25),
+            wrong = Color(0xFFE07A86),
+            wrongSoft = Color(0xFF331F22),
+            inkPrimary = Color(0xFFEBE8E1),
+            inkSecondary = Color(0xFFB5B0A6),
+            inkMuted = Color(0xFF847E75),
+            hairline = Color(0xFF36322C)
+        )
+    } else {
+        SeriesColorTokens(
+            accent = accent.primary,
+            accentSoft = accent.soft
+        )
+    }
+
+    val materialScheme = if (useDark) {
+        darkColorScheme(
+            primary = tokens.accent,
+            onPrimary = Color(0xFF171614),
+            background = tokens.paperBg,
+            onBackground = tokens.inkPrimary,
+            surface = tokens.cardBg,
+            onSurface = tokens.inkPrimary,
+            surfaceVariant = tokens.softSurface,
+            onSurfaceVariant = tokens.inkSecondary,
+            outline = tokens.hairline
+        )
+    } else {
+        lightColorScheme(
+            primary = tokens.accent,
+            onPrimary = Color.White,
+            background = tokens.paperBg,
+            onBackground = tokens.inkPrimary,
+            surface = tokens.cardBg,
+            onSurface = tokens.inkPrimary,
+            surfaceVariant = tokens.softSurface,
+            onSurfaceVariant = tokens.inkSecondary,
+            outline = tokens.hairline
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalSeriesColors provides tokens,
+        LocalFontScale provides fontSizeScale.multiplier
+    ) {
         MaterialTheme(
             colorScheme = materialScheme,
             content = content
